@@ -52,3 +52,24 @@ export function validateAppsScriptWebAppUrl(rawUrl: string): AppsScriptValidatio
     normalizedUrl: `${parsed.origin}${parsed.pathname}`,
   };
 }
+
+export function parseAppsScriptResponseText<T = Record<string, unknown>>(
+  rawText: string,
+  statusCode = 200
+): T {
+  const trimmed = (rawText || '').trim();
+  if (!trimmed) {
+    throw new Error(`Respons kosong dari Google Apps Script (HTTP ${statusCode}).`);
+  }
+  if (trimmed.startsWith('<') || trimmed.toLowerCase().includes('<!doctype html')) {
+    throw new Error(
+      'Google Apps Script mengembalikan halaman HTML/Login (bukan JSON). Pastikan saat Deploy Web App Anda memilih "Execute as: Me" dan "Who has access: Anyone", serta menggunakan URL akhiran /exec.'
+    );
+  }
+  try {
+    return JSON.parse(trimmed) as T;
+  } catch {
+    throw new Error(`Respons Google Apps Script bukan format JSON valid (HTTP ${statusCode}).`);
+  }
+}
+

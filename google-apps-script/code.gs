@@ -12,19 +12,82 @@
  * - POST action=upload_media   -> Unggah foto/video/dokumen ke Google Drive
  */
 
+var BM_API_SCHEMA_ = [
+  { name: 'SiteConfig', headers: ['Key', 'JsonValue', 'UpdatedAt'] },
+  { name: 'Products', headers: ['Id', 'Code', 'NameId', 'NameAr', 'Category', 'Published', 'UpdatedAt', 'JsonValue'] },
+  { name: 'LegalityDocuments', headers: ['Id', 'Category', 'TitleId', 'Visibility', 'Status', 'UpdatedAt', 'JsonValue'] },
+  { name: 'Gallery', headers: ['Id', 'Category', 'MediaType', 'TitleId', 'Url', 'JsonValue'] },
+  { name: 'MediaLibrary', headers: ['Id', 'Name', 'Type', 'MimeType', 'Url', 'CreatedAt', 'JsonValue'] },
+  {
+    name: 'PartnerInquiries',
+    headers: [
+      'Id', 'CreatedAt', 'FullName', 'CompanyName', 'Country', 'City',
+      'Email', 'WhatsApp', 'BusinessType', 'ProductInterest', 'EstimatedOrder',
+      'PartnershipType', 'Status', 'InternalNotes', 'JsonValue'
+    ]
+  },
+  { name: 'PrivateAgreements', headers: ['Id', 'AgreementNumber', 'Title', 'SecondParty', 'Country', 'Status', 'Version', 'UpdatedAt', 'JsonValue'] },
+  { name: 'ActivityLog', headers: ['Id', 'Timestamp', 'Actor', 'Module', 'ActionId', 'ActionAr', 'JsonValue'] }
+];
+
 function jsonResponse_(payload) {
   return ContentService
     .createTextOutput(JSON.stringify(payload))
     .setMimeType(ContentService.MimeType.JSON);
 }
 
+function ensureDatabaseSchema_(ss) {
+  for (var i = 0; i < BM_API_SCHEMA_.length; i++) {
+    var def = BM_API_SCHEMA_[i];
+    var sheet = ss.getSheetByName(def.name);
+    if (!sheet) {
+      sheet = ss.insertSheet(def.name);
+    }
+    var maxCols = sheet.getMaxColumns();
+    if (maxCols < def.headers.length) {
+      sheet.insertColumnsAfter(maxCols, def.headers.length - maxCols);
+    }
+    if (sheet.getLastRow() === 0) {
+      sheet.getRange(1, 1, 1, def.headers.length)
+        .setValues([def.headers])
+        .setFontWeight('bold')
+        .setBackground('#0B3027')
+        .setFontColor('#F8F5ED');
+      sheet.setFrozenRows(1);
+    }
+  }
+}
+
 function getSpreadsheet_() {
   var props = PropertiesService.getScriptProperties();
+  var ss = null;
   var id = props.getProperty('SPREADSHEET_ID');
-  if (!id) {
+
+  if (id) {
+    try {
+      ss = SpreadsheetApp.openById(id);
+    } catch (err) {
+      ss = null;
+    }
+  }
+
+  if (!ss) {
+    try {
+      ss = SpreadsheetApp.getActiveSpreadsheet();
+      if (ss) {
+        props.setProperty('SPREADSHEET_ID', ss.getId());
+      }
+    } catch (activeErr) {
+      ss = null;
+    }
+  }
+
+  if (!ss) {
     throw new Error('Database belum diinisialisasi. Jalankan setupBukhurMalangDatabase() di setup.gs terlebih dahulu.');
   }
-  return SpreadsheetApp.openById(id);
+
+  ensureDatabaseSchema_(ss);
+  return ss;
 }
 
 function verifySecret_(candidate) {
@@ -42,7 +105,38 @@ function verifySecret_(candidate) {
   return diff === 0;
 }
 
+function sanitizeCellText_(val, maxLen) {
+  var str = val === null || val === undefined ? '' : String(val);
+  var limit = maxLen || 49000;
+  if (str.length > limit) {
+    return str.slice(0, limit);
+  }
+  return str;
+}
+
+function safeJsonCell_(obj) {
+  var raw = JSON.stringify(obj);
+  if (raw.length <= 49000) {
+    return raw;
+  }
+  // Jika objek membawa data URI base64 sangat besar, ringkas field url/base64 agar tidak melebihi batas 50.000 karakter per sel Google Sheets
+  try {
+    var clone = JSON.parse(raw);
+    if (clone && typeof clone.url === 'string' && clone.url.indexOf('data:') === 0 && clone.url.length > 2000) {
+      clone.url = '';
+    }
+    if (clone && typeof clone.imageUrl === 'string' && clone.imageUrl.indexOf('data:') === 0 && clone.imageUrl.length > 2000) {
+      clone.imageUrl = '';
+    }
+    var trimmed = JSON.stringify(clone);
+    return trimmed.length <= 49000 ? trimmed : trimmed.slice(0, 49000);
+  } catch (err) {
+    return raw.slice(0, 49000);
+  }
+}
+
 function readJsonColumn_(sheet, jsonColIndex) {
+  if (!sheet) return [];
   var lastRow = sheet.getLastRow();
   if (lastRow < 2) return [];
   var values = sheet.getRange(2, jsonColIndex, lastRow - 1, 1).getValues();
@@ -81,11 +175,24 @@ function writeSheetRows_(ss, sheetName, rows) {
   var sheet = ss.getSheetByName(sheetName);
   if (!sheet) return;
   var lastRow = sheet.getLastRow();
+  var clearCols = Math.max(1, sheet.getLastColumn());
   if (lastRow > 1) {
-    sheet.getRange(2, 1, lastRow - 1, sheet.getLastColumn()).clearContent();
+    sheet.getRange(2, 1, lastRow - 1, clearCols).clearContent();
   }
   if (rows.length > 0) {
-    sheet.getRange(2, 1, rows.length, rows[0].length).setValues(rows);
+    var numCols = rows[0].length;
+    var maxCols = sheet.getMaxColumns();
+    if (maxCols < numCols) {
+      sheet.insertColumnsAfter(maxCols, numCols - maxCols);
+    }
+    var safeRows = rows.map(function (row) {
+      return row.map(function (cell) {
+        return sanitizeCellText_(cell, 49000);
+      });
+    });
+    var targetRange = sheet.getRange(2, 1, safeRows.length, numCols);
+    targetRange.setNumberFormat('@');
+    targetRange.setValues(safeRows);
   }
 }
 
@@ -123,7 +230,7 @@ function doGet(e) {
       return jsonResponse_({
         ok: true,
         service: 'BUKHUR MALANG Apps Script Database',
-        version: '1.0',
+        version: '1.1',
         timestamp: new Date().toISOString()
       });
     }
@@ -168,7 +275,7 @@ function doPost(e) {
       }
       var now = new Date().toISOString();
       var record = {
-        id: 'inq-' + new Date().getTime(),
+        id: inq.id ? String(inq.id) : ('inq-' + new Date().getTime()),
         fullName: String(inq.fullName).slice(0, 120),
         companyName: String(inq.companyName).slice(0, 160),
         country: String(inq.country || '').slice(0, 80),
@@ -183,16 +290,19 @@ function doPost(e) {
         language: inq.language === 'ar' ? 'ar' : 'id',
         status: 'new',
         internalNotes: '',
-        createdAt: now
+        createdAt: inq.createdAt ? String(inq.createdAt) : now
       };
       var sheet = ss.getSheetByName('PartnerInquiries');
-      sheet.appendRow([
+      var rowIndex = sheet.getLastRow() + 1;
+      var rowValues = [[
         record.id, record.createdAt, record.fullName, record.companyName,
         record.country, record.city, record.email, record.whatsapp,
         record.businessType, record.productInterest, record.estimatedOrder,
         record.partnershipType, record.status, record.internalNotes,
-        JSON.stringify(record)
-      ]);
+        safeJsonCell_(record)
+      ]];
+      sheet.getRange(rowIndex, 1, 1, 15).setNumberFormat('@').setValues(rowValues);
+      SpreadsheetApp.flush();
       return jsonResponse_({ ok: true, id: record.id });
     }
 
@@ -201,14 +311,17 @@ function doPost(e) {
     }
 
     if (action === 'verify_secret') {
+      var productsSheet = ss.getSheetByName('Products');
+      var inquiriesSheet = ss.getSheetByName('PartnerInquiries');
+      var agreementsSheet = ss.getSheetByName('PrivateAgreements');
       return jsonResponse_({
         ok: true,
         spreadsheetName: ss.getName(),
         spreadsheetUrl: ss.getUrl(),
         counts: {
-          products: Math.max(0, ss.getSheetByName('Products').getLastRow() - 1),
-          inquiries: Math.max(0, ss.getSheetByName('PartnerInquiries').getLastRow() - 1),
-          agreements: Math.max(0, ss.getSheetByName('PrivateAgreements').getLastRow() - 1)
+          products: productsSheet ? Math.max(0, productsSheet.getLastRow() - 1) : 0,
+          inquiries: inquiriesSheet ? Math.max(0, inquiriesSheet.getLastRow() - 1) : 0,
+          agreements: agreementsSheet ? Math.max(0, agreementsSheet.getLastRow() - 1) : 0
         },
         timestamp: new Date().toISOString()
       });
@@ -219,31 +332,31 @@ function doPost(e) {
       var nowIso = new Date().toISOString();
 
       var configRows = [
-        ['hero', JSON.stringify(st.hero || {}), nowIso],
-        ['companyProfile', JSON.stringify(st.companyProfile || {}), nowIso],
-        ['productionStages', JSON.stringify(st.productionStages || []), nowIso],
-        ['contact', JSON.stringify(st.contact || {}), nowIso],
-        ['settings', JSON.stringify(st.settings || {}), nowIso]
+        ['hero', safeJsonCell_(st.hero || {}), nowIso],
+        ['companyProfile', safeJsonCell_(st.companyProfile || {}), nowIso],
+        ['productionStages', safeJsonCell_(st.productionStages || []), nowIso],
+        ['contact', safeJsonCell_(st.contact || {}), nowIso],
+        ['settings', safeJsonCell_(st.settings || {}), nowIso]
       ];
       writeSheetRows_(ss, 'SiteConfig', configRows);
 
       var productRows = (st.products || []).map(function (p) {
-        return [p.id, p.code, p.nameId, p.nameAr, p.category, p.published ? 'YES' : 'DRAFT', p.updatedAt, JSON.stringify(p)];
+        return [p.id, p.code, p.nameId, p.nameAr, p.category, p.published ? 'YES' : 'DRAFT', p.updatedAt, safeJsonCell_(p)];
       });
       writeSheetRows_(ss, 'Products', productRows);
 
       var legalityRows = (st.legalityDocuments || []).map(function (d) {
-        return [d.id, d.category, (d.title && d.title.id) || '', d.visibility, d.status, d.updatedAt, JSON.stringify(d)];
+        return [d.id, d.category, (d.title && d.title.id) || '', d.visibility, d.status, d.updatedAt, safeJsonCell_(d)];
       });
       writeSheetRows_(ss, 'LegalityDocuments', legalityRows);
 
       var galleryRows = (st.gallery || []).map(function (g) {
-        return [g.id, g.category, g.mediaType, (g.title && g.title.id) || '', g.url, JSON.stringify(g)];
+        return [g.id, g.category, g.mediaType, (g.title && g.title.id) || '', g.url, safeJsonCell_(g)];
       });
       writeSheetRows_(ss, 'Gallery', galleryRows);
 
       var mediaRows = (st.mediaLibrary || []).map(function (m) {
-        return [m.id, m.name, m.type, m.mimeType || '', m.url, m.createdAt, JSON.stringify(m)];
+        return [m.id, m.name, m.type, m.mimeType || '', m.url, m.createdAt, safeJsonCell_(m)];
       });
       writeSheetRows_(ss, 'MediaLibrary', mediaRows);
 
@@ -252,20 +365,22 @@ function doPost(e) {
           i.id, i.createdAt, i.fullName, i.companyName, i.country, i.city,
           i.email, i.whatsapp, i.businessType, i.productInterest,
           i.estimatedOrder, i.partnershipType, i.status, i.internalNotes || '',
-          JSON.stringify(i)
+          safeJsonCell_(i)
         ];
       });
       writeSheetRows_(ss, 'PartnerInquiries', inquiryRows);
 
       var agreementRows = (st.agreements || []).map(function (a) {
-        return [a.id, a.agreementNumber || '', a.title || '', a.secondPartyName || '', a.country || '', a.status, a.version, a.updatedAt, JSON.stringify(a)];
+        return [a.id, a.agreementNumber || '', a.title || '', a.secondPartyName || '', a.country || '', a.status, String(a.version || 1), a.updatedAt, safeJsonCell_(a)];
       });
       writeSheetRows_(ss, 'PrivateAgreements', agreementRows);
 
       var logRows = (st.activityLog || []).slice(0, 150).map(function (l) {
-        return [l.id, l.timestamp, l.actor, l.module, (l.action && l.action.id) || '', (l.action && l.action.ar) || '', JSON.stringify(l)];
+        return [l.id, l.timestamp, l.actor, l.module, (l.action && l.action.id) || '', (l.action && l.action.ar) || '', safeJsonCell_(l)];
       });
       writeSheetRows_(ss, 'ActivityLog', logRows);
+
+      SpreadsheetApp.flush();
 
       return jsonResponse_({
         ok: true,
@@ -291,8 +406,28 @@ function doPost(e) {
     if (action === 'upload_media') {
       var props = PropertiesService.getScriptProperties();
       var isPrivate = body.isPrivate === true;
-      var folderId = props.getProperty(isPrivate ? 'PRIVATE_FOLDER_ID' : 'PUBLIC_FOLDER_ID');
-      var folder = DriveApp.getFolderById(folderId);
+      var propKey = isPrivate ? 'PRIVATE_FOLDER_ID' : 'PUBLIC_FOLDER_ID';
+      var folderId = props.getProperty(propKey);
+      var folder = null;
+      if (folderId) {
+        try {
+          folder = DriveApp.getFolderById(folderId);
+          if (folder.isTrashed()) folder = null;
+        } catch (err) {
+          folder = null;
+        }
+      }
+      if (!folder) {
+        folder = DriveApp.createFolder(isPrivate ? 'BUKHUR_MALANG_PRIVATE_SIGNED_DOCS' : 'BUKHUR_MALANG_PUBLIC_MEDIA');
+        if (!isPrivate) {
+          try {
+            folder.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+          } catch (shareErr) {
+            // Abaikan jika kebijakan domain membatasi sharing publik
+          }
+        }
+        props.setProperty(propKey, folder.getId());
+      }
       var rawB64 = String(body.base64Data || '');
       var cleanB64 = rawB64.indexOf(',') !== -1 ? rawB64.split(',')[1] : rawB64;
       var bytes = Utilities.base64Decode(cleanB64);

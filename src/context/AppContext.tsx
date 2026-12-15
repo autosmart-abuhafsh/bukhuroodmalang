@@ -92,8 +92,8 @@ interface AppContextValue {
   downloadSignedAgreementDocument: (agreementId: string, fileName: string) => Promise<void>;
   deleteAgreement: (agreementId: string) => Promise<void>;
   saveSettings: (settings: SiteSettings & { appsScriptSecret?: string }) => Promise<void>;
-  testAppsScriptConnection: (payload: { webAppUrl?: string; apiSecret?: string }) => Promise<string>;
-  pushToAppsScript: (payload: { webAppUrl?: string; apiSecret?: string }) => Promise<void>;
+  testAppsScriptConnection: (payload: { webAppUrl?: string; apiSecret?: string }) => Promise<{ message: string; spreadsheetUrl?: string }>;
+  pushToAppsScript: (payload: { webAppUrl?: string; apiSecret?: string }) => Promise<{ spreadsheetUrl?: string }>;
   pullFromAppsScript: (payload: { webAppUrl?: string; apiSecret?: string }) => Promise<void>;
   addAdminUser: (payload: {
     name: string;
@@ -660,7 +660,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try {
         const res = await apiClient.testAppsScript(requireToken(), payload);
         notifySuccess(res.message);
-        return res.message;
+        return { message: res.message, spreadsheetUrl: res.spreadsheetUrl };
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Uji koneksi Google Apps Script gagal.';
         notifyError(msg);
@@ -673,9 +673,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const pushToAppsScript = useCallback(
     async (payload: { webAppUrl?: string; apiSecret?: string }) => {
       try {
-        await apiClient.pushAppsScript(requireToken(), payload);
+        const res = await apiClient.pushAppsScript(requireToken(), payload);
         await refreshAdminState();
         notifySuccess('Seluruh database berhasil di-Push ke Google Sheets (Apps Script).');
+        return { spreadsheetUrl: res.spreadsheetUrl };
       } catch (err) {
         notifyError(err instanceof Error ? err.message : 'Push ke Google Apps Script gagal.');
         throw err;

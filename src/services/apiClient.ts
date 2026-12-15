@@ -360,7 +360,7 @@ export const apiClient = {
   pushAppsScript(
     token: string,
     payload: { webAppUrl?: string; apiSecret?: string }
-  ): Promise<{ ok: boolean; syncedAt: string; summary?: Record<string, number> }> {
+  ): Promise<{ ok: boolean; syncedAt: string; spreadsheetUrl?: string; summary?: Record<string, number> }> {
     return apiRequest('/api/admin/apps-script/push', {
       method: 'POST',
       token,

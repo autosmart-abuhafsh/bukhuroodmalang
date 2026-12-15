@@ -206,6 +206,7 @@ export function SettingsManagerPanel() {
   const [saved, setSaved] = useState(false);
   const [syncBusy, setSyncBusy] = useState<'test' | 'push' | 'pull' | null>(null);
   const [testResult, setTestResult] = useState('');
+  const [sheetUrlResult, setSheetUrlResult] = useState('');
   const [copiedFile, setCopiedFile] = useState<string | null>(null);
 
   useEffect(() => {
@@ -241,11 +242,12 @@ export function SettingsManagerPanel() {
     setSyncBusy('test');
     setTestResult('');
     try {
-      const msg = await testAppsScriptConnection({
+      const res = await testAppsScriptConnection({
         webAppUrl: appsScriptUrl.trim() || undefined,
         apiSecret: appsScriptSecret.trim() || undefined,
       });
-      setTestResult(msg);
+      setTestResult(res.message);
+      if (res.spreadsheetUrl) setSheetUrlResult(res.spreadsheetUrl);
     } finally {
       setSyncBusy(null);
     }
@@ -254,10 +256,12 @@ export function SettingsManagerPanel() {
   const handlePushAppsScript = async () => {
     setSyncBusy('push');
     try {
-      await pushToAppsScript({
+      const res = await pushToAppsScript({
         webAppUrl: appsScriptUrl.trim() || undefined,
         apiSecret: appsScriptSecret.trim() || undefined,
       });
+      if (res.spreadsheetUrl) setSheetUrlResult(res.spreadsheetUrl);
+      setTestResult('Sinkronisasi Push berhasil — seluruh 8 tabel di Google Sheets telah diperbarui.');
     } finally {
       setSyncBusy(null);
     }
@@ -483,10 +487,30 @@ export function SettingsManagerPanel() {
           </div>
 
           {testResult && (
-            <div className="p-3 rounded-md bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 font-medium">
-              {testResult}
+            <div className="p-3 rounded-md bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 font-medium flex flex-wrap items-center justify-between gap-2">
+              <span>{testResult}</span>
+              {sheetUrlResult && (
+                <a
+                  href={sheetUrlResult}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline font-semibold text-[#0B3027] hover:text-[#123D31]"
+                >
+                  Buka Google Sheet
+                </a>
+              )}
             </div>
           )}
+
+          <div className="p-3.5 rounded-md bg-[#F8F5ED] border border-[#0B3027]/12 text-xs text-[#202522]/85 space-y-1">
+            <p className="font-semibold text-[#0B3027]">Alur Pemasangan di Google Sheets:</p>
+            <ol className="list-decimal list-inside space-y-0.5 leading-relaxed">
+              <li>Buka Google Sheet Anda, lalu pilih menu <strong>Ekstensi &rarr; Apps Script</strong>.</li>
+              <li>Buat dua file: <code className="font-mono text-[#0B3027]">setup.gs</code> dan <code className="font-mono text-[#0B3027]">code.gs</code>, lalu tempel kode dari tab di bawah ini.</li>
+              <li>Pilih fungsi <code className="font-mono text-[#0B3027]">setupBukhurMalangDatabase</code> dan klik <strong>Run</strong> &mdash; 8 tabel database akan langsung muncul di Google Sheet tersebut, lalu salin <code className="font-mono text-[#0B3027]">API_SECRET</code> dari Execution Log.</li>
+              <li>Klik <strong>Deploy &rarr; New deployment &rarr; Web App</strong> (Execute as: <em>Me</em>, Who has access: <em>Anyone</em>), tempel URL <code className="font-mono text-[#0B3027]">.../exec</code> &amp; <code className="font-mono text-[#0B3027]">API_SECRET</code> di atas, lalu klik <strong>Push ke Google Sheets</strong>.</li>
+            </ol>
+          </div>
 
           {/* Code Viewer Tabs for setup.gs & code.gs */}
           <div className="rounded-lg border border-[#0B3027]/15 overflow-hidden bg-[#0B3027]">
@@ -563,7 +587,7 @@ export function SettingsManagerPanel() {
           <div className="p-3.5 rounded-md bg-[#F8F5ED]/75 border border-[#0B3027]/10 space-y-1">
             <p className="font-semibold text-[#0B3027]">Vercel (vercel.app)</p>
             <p className="leading-relaxed">
-              Konfigurasi SPA rewrite &amp; header keamanan sudah terpasang di <code className="font-mono text-[#0B3027]">vercel.json</code>. Hubungkan repositori ke Vercel lalu klik Deploy.
+              Konfigurasi SPA rewrite (<code className="font-mono text-[#0B3027]">vercel.json</code>), fungsi API Serverless (<code className="font-mono text-[#0B3027]">api/[...route].ts</code>), dan dependensi <code className="font-mono text-[#0B3027]">esbuild</code> sudah selaras untuk <code className="font-mono text-[#0B3027]">npm install &amp;&amp; npm run build</code>. Untuk deploy produksi di Vercel, tambahkan Environment Variables <code className="font-mono text-[#0B3027]">ADMIN_PASSCODE</code> &amp; <code className="font-mono text-[#0B3027]">SESSION_SECRET</code> lalu hubungkan ke Google Apps Script untuk database permanen.
             </p>
           </div>
           <div className="p-3.5 rounded-md bg-[#F8F5ED]/75 border border-[#0B3027]/10 space-y-1">

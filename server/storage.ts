@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { INITIAL_SITE_STATE } from '../src/data/seedData';
 import type { PublicSitePayload, SiteState } from '../src/types/site';
@@ -11,7 +12,12 @@ export interface DatabaseDocument {
   appsScriptSecret?: string;
 }
 
-const DATA_ROOT = path.resolve(process.cwd(), 'data');
+const IS_SERVERLESS = Boolean(
+  process.env.VERCEL || process.env.VERCEL_ENV || process.env.AWS_LAMBDA_FUNCTION_NAME
+);
+const BUNDLED_DATA_ROOT = path.resolve(process.cwd(), 'data');
+const BUNDLED_DB_FILE = path.join(BUNDLED_DATA_ROOT, 'database.json');
+const DATA_ROOT = IS_SERVERLESS ? path.join(os.tmpdir(), 'bukhur-malang-data') : BUNDLED_DATA_ROOT;
 const DB_FILE = path.join(DATA_ROOT, 'database.json');
 export const PUBLIC_UPLOADS_DIR = path.join(DATA_ROOT, 'uploads', 'public');
 export const PRIVATE_UPLOADS_DIR = path.join(DATA_ROOT, 'uploads', 'private');
@@ -38,14 +44,39 @@ function ensureDirectories(): void {
   fs.mkdirSync(PRIVATE_UPLOADS_DIR, { recursive: true });
 }
 
+function buildSeedDatabase(): DatabaseDocument {
+  const site = structuredClone(INITIAL_SITE_STATE);
+  const envUrl = String(process.env.APPS_SCRIPT_WEB_APP_URL || '').trim();
+  const envSecret = String(process.env.APPS_SCRIPT_SECRET || '').trim();
+  if (envUrl) {
+    site.settings.appsScript = {
+      enabled: true,
+      webAppUrl: envUrl,
+      hasSecret: Boolean(envSecret),
+      lastSyncedAt: '',
+      lastSyncStatus: 'Terkonfigurasi via Environment Variable',
+    };
+  }
+  return {
+    site,
+    authAccounts: [],
+    appsScriptSecret: envSecret,
+  };
+}
+
 export function loadDatabase(): DatabaseDocument {
   ensureDirectories();
   if (!fs.existsSync(DB_FILE)) {
-    const initial: DatabaseDocument = {
-      site: structuredClone(INITIAL_SITE_STATE),
-      authAccounts: [],
-      appsScriptSecret: '',
-    };
+    if (IS_SERVERLESS && fs.existsSync(BUNDLED_DB_FILE)) {
+      try {
+        fs.copyFileSync(BUNDLED_DB_FILE, DB_FILE);
+      } catch {
+        // Fall through to seed database if copy fails
+      }
+    }
+  }
+  if (!fs.existsSync(DB_FILE)) {
+    const initial = buildSeedDatabase();
     saveDatabase(initial);
     return initial;
   }

@@ -14,6 +14,10 @@
   ],
   "rewrites": [
     {
+      "source": "/uploads/public/(.*)",
+      "destination": "/api/uploads/public/$1"
+    },
+    {
       "source": "/((?!assets/|src/assets/|uploads/|api/|favicon\\.ico|404\\.html).*)",
       "destination": "/index.html"
     }
