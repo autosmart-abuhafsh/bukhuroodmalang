@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <title>BUKHUR MALANG — Mengalihkan...</title>
+    <script>
+      (function () {
+        var path = window.location.pathname + window.location.search + window.location.hash;
+        window.sessionStorage.setItem('bm_gh_redirect', path);
+        // Preserve GitHub Pages project subpath (/repo-name/) when present
+        var segments = window.location.pathname.split('/').filter(Boolean);
+        var isKnownRoute =
+          segments.length === 0 ||
+          segments[0] === 'legalitas' ||
+          segments[0] === 'admin';
+        var base = isKnownRoute ? '/' : '/' + segments[0] + '/';
+        window.location.replace(window.location.origin + base);
+      })();
+    </script>
+  </head>
+  <body></body>
+</html>

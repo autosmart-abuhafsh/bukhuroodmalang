@@ -1,0 +1,8 @@
+{
+  "name": "Remix BUKHUR MALANG",
+  "description": "Produsen Bukhur Kalimantan (Oud) dari Indonesia untuk kerja sama bisnis internasional dengan importir, distributor, dan mitra di Arab Saudi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
